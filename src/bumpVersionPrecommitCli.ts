@@ -28,6 +28,11 @@ import path from 'path';
 import os from 'node:os';
 
 import {
+  appendVersionToCommitMessage,
+  bumpCommitSubject,
+  bumpPatch,
+  commitMessageRecordsVersion,
+  isBumpCommitSubject,
   isRebaseOrCherryPickInProgress,
   nextVersionAgainstOrigin,
   parseBumpVersionCliArgs,
@@ -48,8 +53,13 @@ import {
   msgSkipRebaseOrCherryPick,
 } from './messages.js';
 
-const { checkOnly: CHECK_ONLY, postRebase: POST_REBASE, baseBranch: CLI_BASE_BRANCH } =
-  parseBumpVersionCliArgs(process.argv.slice(2));
+const {
+  checkOnly: CHECK_ONLY,
+  postRebase: POST_REBASE,
+  commit: COMMIT,
+  amend: AMEND,
+  baseBranch: CLI_BASE_BRANCH,
+} = parseBumpVersionCliArgs(process.argv.slice(2));
 
 function resolveHostProjectRoot(): string {
   const fromEnv = process.env.BUMP_VERSION_PROJECT_ROOT ?? process.env.VERSION_CHECK_ROOT;
@@ -132,6 +142,112 @@ function getOriginBranchPackageVersion(branch: string, projectRoot: string, pack
 
 type PackageJson = Record<string, unknown> & { version?: string };
 
+function applyVersion(
+  rootDir: string,
+  packagePath: string,
+  pkgGitPath: string,
+  pkg: PackageJson,
+  currentVersion: string,
+  newVersion: string,
+  commitArgs?: string[],
+  message?: string,
+): void {
+  pkg.version = newVersion;
+  const updated = `${JSON.stringify(pkg, null, 2)}\n`;
+  const gitRoot = execFileSync('git', ['rev-parse', '--show-toplevel'], {
+    cwd: rootDir,
+    encoding: 'utf-8',
+  }).trim();
+  const git = (args: string[], env = process.env, input?: string) =>
+    execFileSync('git', args, { cwd: gitRoot, env, input, encoding: 'utf-8' });
+  const indexMode = git(['ls-files', '--stage', '--', pkgGitPath]).split(' ')[0];
+  const mode = commitArgs
+    ? git(['ls-tree', 'HEAD', '--', pkgGitPath]).split(' ')[0]
+    : indexMode;
+  const blob = git(['hash-object', '-w', '--stdin'], process.env, updated).trim();
+  const stage = (env: NodeJS.ProcessEnv) => git(['update-index', '--add', '--cacheinfo', mode, blob, pkgGitPath], env);
+
+  if (commitArgs) {
+    const indexed = indexMode ? JSON.parse(git(['show', `:${pkgGitPath}`])) as PackageJson : null;
+
+    // Isolate the commit from anything the user has staged.
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'auto-bump-'));
+    const env = { ...process.env, GIT_INDEX_FILE: path.join(tempDir, 'index') };
+    try {
+      git(['read-tree', 'HEAD'], env);
+      stage(env);
+      git(['-c', 'core.hooksPath=/dev/null', 'commit', '--no-verify', ...commitArgs], env, message);
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+    // Preserve staged edits to other package fields as well.
+    if (indexed?.version === currentVersion) {
+      indexed.version = newVersion;
+      const indexBlob = git(['hash-object', '-w', '--stdin'], process.env, `${JSON.stringify(indexed, null, 2)}\n`).trim();
+      git(['update-index', '--cacheinfo', indexMode, indexBlob, pkgGitPath]);
+    }
+  } else {
+    stage(process.env);
+  }
+
+  // Only synchronize the version in the working copy; never stage its other edits.
+  try {
+    const working = JSON.parse(fs.readFileSync(packagePath, 'utf-8')) as PackageJson;
+    if (working.version === currentVersion) {
+      working.version = newVersion;
+      fs.writeFileSync(packagePath, `${JSON.stringify(working, null, 2)}\n`, 'utf-8');
+    }
+  } catch {
+    // A deleted or temporarily invalid working copy does not affect the index.
+  }
+}
+
+function runReleaseBump(rootDir: string, packagePath: string, pkgGitPath: string): void {
+  const flag = AMEND ? '--amend' : '--commit';
+  if (shouldSkipForRebaseOrCherryPick(rootDir)) {
+    throw new Error(`${flag} cannot run during rebase or cherry-pick.`);
+  }
+
+  const git = (args: string[]) => execFileSync('git', args, { cwd: rootDir, encoding: 'utf-8' });
+  const head = git(['rev-parse', 'HEAD']).trim();
+  const pkg = JSON.parse(git(['show', `${head}:${pkgGitPath}`])) as PackageJson;
+  const currentVersion = pkg.version;
+  const newVersion = typeof currentVersion === 'string' ? bumpPatch(currentVersion) : null;
+  if (!currentVersion || !newVersion) {
+    throw new Error(`Invalid or missing package.json version in HEAD: ${currentVersion}.`);
+  }
+
+  const message = git(['log', '-1', AMEND ? '--format=%B' : '--format=%s', head]);
+  const alreadyBumped = AMEND
+    ? commitMessageRecordsVersion(message, currentVersion)
+    : isBumpCommitSubject(message, currentVersion);
+  if (alreadyBumped) {
+    console.log(`Skipping ${flag} because HEAD already records version ${currentVersion}.`);
+    return;
+  }
+
+  const gitlabBranch = process.env.CI_COMMIT_BRANCH?.trim() || process.env.CI_COMMIT_REF_NAME?.trim();
+  const currentBranch = git(['rev-parse', '--abbrev-ref', 'HEAD']).trim();
+  const branch = currentBranch === 'HEAD' ? gitlabBranch : currentBranch;
+  if (!branch) {
+    throw new Error(`${flag} requires a branch or CI_COMMIT_BRANCH in a detached checkout.`);
+  }
+
+  applyVersion(rootDir, packagePath, pkgGitPath, pkg, currentVersion, newVersion,
+    [...(AMEND ? ['--amend'] : []), '--cleanup=verbatim', '-F', '-'],
+    AMEND ? appendVersionToCommitMessage(message, newVersion) : bumpCommitSubject(newVersion));
+  console.log(`Bumped package.json ${currentVersion} → ${newVersion} (${flag}).`);
+
+  if (process.env.CI && gitlabBranch) {
+    const target = `refs/heads/${branch}`;
+    const lease = AMEND ? [`--force-with-lease=${target}:${head}`] : [];
+    execFileSync('git', ['push', ...lease, 'origin', `HEAD:${target}`], {
+      cwd: rootDir,
+      stdio: 'inherit',
+    });
+  }
+}
+
 function main(): void {
   const argv = process.argv.slice(2);
   if (argv[0] === 'init') {
@@ -155,9 +271,24 @@ function main(): void {
     process.exit(1);
   }
 
+  if ([CHECK_ONLY, POST_REBASE, COMMIT, AMEND].filter(Boolean).length > 1) {
+    console.error('Use only one of --check-only, --post-rebase, --commit and --amend.');
+    process.exit(1);
+  }
+
   const rootDir = resolveHostProjectRoot();
   const packagePath = path.join(rootDir, 'package.json');
   const pkgGitPath = packageJsonPathInGitRepo(rootDir);
+
+  if (COMMIT || AMEND) {
+    try {
+      runReleaseBump(rootDir, packagePath, pkgGitPath);
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : err);
+      process.exit(1);
+    }
+    return;
+  }
 
   // post-rewrite runs before Git removes rebase markers; only pre-commit skips those.
   // CI --check-only must still enforce the version constraint.
@@ -206,47 +337,9 @@ function main(): void {
     process.exit(0);
   }
 
-  pkg.version = newVersion;
-  const updated = `${JSON.stringify(pkg, null, 2)}\n`;
-  const git = (args: string[], env = process.env, input?: string) =>
-    execFileSync('git', args, { cwd: rootDir, env, input, encoding: 'utf-8' });
-  const mode = git(['ls-files', '--stage', '--', pkgGitPath]).split(' ')[0];
-  const blob = git(['hash-object', '-w', '--stdin'], process.env, updated).trim();
-  const stage = (env: NodeJS.ProcessEnv) => git(['update-index', '--add', '--cacheinfo', mode, blob, pkgGitPath], env);
-
-  if (POST_REBASE) {
-    // Isolate the amend from anything the user has staged.
-    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'auto-bump-'));
-    const env = { ...process.env, GIT_INDEX_FILE: path.join(tempDir, 'index') };
-    try {
-      git(['read-tree', 'HEAD'], env);
-      stage(env);
-      git(['-c', 'core.hooksPath=/dev/null', 'commit', '--amend', '--no-edit', '--no-verify'], env);
-    } finally {
-      fs.rmSync(tempDir, { recursive: true, force: true });
-    }
-    // Preserve staged edits to other package fields as well.
-    const indexed = JSON.parse(git(['show', `:${pkgGitPath}`])) as PackageJson;
-    if (indexed.version === currentVersion) {
-      indexed.version = newVersion;
-      const indexBlob = git(['hash-object', '-w', '--stdin'], process.env, `${JSON.stringify(indexed, null, 2)}\n`).trim();
-      git(['update-index', '--cacheinfo', mode, indexBlob, pkgGitPath]);
-    }
-    console.log(msgAmended());
-  } else {
-    stage(process.env);
-  }
-
-  // Only synchronize the version in the working copy; never stage its other edits.
-  try {
-    const working = JSON.parse(fs.readFileSync(packagePath, 'utf-8')) as PackageJson;
-    if (working.version === currentVersion) {
-      working.version = newVersion;
-      fs.writeFileSync(packagePath, `${JSON.stringify(working, null, 2)}\n`, 'utf-8');
-    }
-  } catch {
-    // A deleted or temporarily invalid working copy does not affect the index.
-  }
+  applyVersion(rootDir, packagePath, pkgGitPath, pkg, currentVersion, newVersion,
+    POST_REBASE ? ['--amend', '--no-edit'] : undefined);
+  if (POST_REBASE) console.log(msgAmended());
   console.log(msgBumped(currentVersion, newVersion, baseBranch, cmp < 0));
 
   process.exit(0);

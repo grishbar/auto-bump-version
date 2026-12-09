@@ -15,6 +15,8 @@ describe('parseBumpVersionCliArgs', () => {
     expect(parseBumpVersionCliArgs([])).toEqual({
       checkOnly: false,
       postRebase: false,
+      commit: false,
+      amend: false,
       baseBranch: undefined,
     });
   });
@@ -23,11 +25,15 @@ describe('parseBumpVersionCliArgs', () => {
     expect(parseBumpVersionCliArgs(['--base-branch', 'master'])).toEqual({
       checkOnly: false,
       postRebase: false,
+      commit: false,
+      amend: false,
       baseBranch: 'master',
     });
     expect(parseBumpVersionCliArgs(['--base-branch=release/1.0'])).toEqual({
       checkOnly: false,
       postRebase: false,
+      commit: false,
+      amend: false,
       baseBranch: 'release/1.0',
     });
   });
@@ -42,6 +48,8 @@ describe('parseBumpVersionCliArgs', () => {
     expect(parseBumpVersionCliArgs(['--post-rebase', '--base-branch', 'main'])).toEqual({
       checkOnly: false,
       postRebase: true,
+      commit: false,
+      amend: false,
       baseBranch: 'main',
     });
   });
@@ -50,6 +58,8 @@ describe('parseBumpVersionCliArgs', () => {
     expect(parseBumpVersionCliArgs(['--check-only'])).toEqual({
       checkOnly: true,
       postRebase: false,
+      commit: false,
+      amend: false,
       baseBranch: undefined,
     });
   });
@@ -58,6 +68,8 @@ describe('parseBumpVersionCliArgs', () => {
     expect(parseBumpVersionCliArgs(['--check-only', '--post-rebase'])).toEqual({
       checkOnly: true,
       postRebase: true,
+      commit: false,
+      amend: false,
       baseBranch: undefined,
     });
   });
@@ -66,6 +78,8 @@ describe('parseBumpVersionCliArgs', () => {
     expect(parseBumpVersionCliArgs(['--verbose', 'extra', '--check-only'])).toEqual({
       checkOnly: true,
       postRebase: false,
+      commit: false,
+      amend: false,
       baseBranch: undefined,
     });
   });

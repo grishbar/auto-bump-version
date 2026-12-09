@@ -7,17 +7,67 @@ export const DEFAULT_BASE_BRANCH = 'main';
 export type BumpVersionCliFlags = {
   checkOnly: boolean;
   postRebase: boolean;
+  /** `--commit`: bump patch +1 and create a new commit (CI on the base branch after merge). */
+  commit: boolean;
+  /**
+   * `--amend`: bump patch +1 inside HEAD and append that version as a new message line.
+   * In CI, this rewrites the merged commit.
+   */
+  amend: boolean;
   /** Explicit `--base-branch`; undefined means use the default / CI env fallback. */
   baseBranch: string | undefined;
 };
 
+/** Previous `--commit` subject. Still recognized so an already bumped HEAD is not bumped again. */
+const LEGACY_BUMP_COMMIT_SUBJECT_PREFIX = 'chore: bump version to ';
+
+/** Trailer on `--commit` so release notes can drop these commits. */
+export const CHANGELOG_EXCLUDE_TRAILER = 'Changelog: exclude';
+
+/**
+ * Commit message created by `--commit`.
+ * Subject is the version; the trailer marks it for changelog filters.
+ */
+export function bumpCommitSubject(version: string): string {
+  return `${version}\n\n${CHANGELOG_EXCLUDE_TRAILER}\n`;
+}
+
+/** True when HEAD was created by `--commit` for this package.json version. */
+export function isBumpCommitSubject(subject: string, version: string): boolean {
+  const trimmed = subject.trim();
+  return trimmed === version || trimmed === `${LEGACY_BUMP_COMMIT_SUBJECT_PREFIX}${version}`;
+}
+
+/** True when a line is exactly this package.json version, so `--amend` must not run again. */
+export function commitMessageRecordsVersion(message: string, version: string): boolean {
+  return message.split(/\r?\n/).some((line) => line.trim() === version);
+}
+
+/**
+ * Insert the version as the line right after the subject:
+ * `Add feature` / `1.2.4`. Body and trailers stay below.
+ */
+export function appendVersionToCommitMessage(message: string, version: string): string {
+  const normalized = message.replace(/\r\n/g, '\n').replace(/\s+$/, '');
+  const newline = normalized.indexOf('\n');
+  if (newline === -1) return `${normalized}\n${version}\n`;
+
+  const subject = normalized.slice(0, newline);
+  const rest = normalized.slice(newline + 1).replace(/^\n+/, '');
+  if (!rest) return `${subject}\n${version}\n`;
+  return `${subject}\n${version}\n\n${rest}\n`;
+}
+
 /**
  * Parse argv after node/script (`process.argv.slice(2)`).
- * Supports `--check-only`, `--post-rebase`, `--base-branch <name>` and `--base-branch=<name>`.
+ * Supports `--check-only`, `--post-rebase`, `--commit`, `--amend`,
+ * `--base-branch <name>` and `--base-branch=<name>`.
  */
 export function parseBumpVersionCliArgs(argv: string[]): BumpVersionCliFlags {
   const checkOnly = argv.includes('--check-only');
   const postRebase = argv.includes('--post-rebase');
+  const commit = argv.includes('--commit');
+  const amend = argv.includes('--amend');
   let baseBranch: string | undefined;
 
   for (let i = 0; i < argv.length; i++) {
@@ -36,7 +86,7 @@ export function parseBumpVersionCliArgs(argv: string[]): BumpVersionCliFlags {
   }
 
   const trimmed = baseBranch?.trim();
-  return { checkOnly, postRebase, baseBranch: trimmed || undefined };
+  return { checkOnly, postRebase, commit, amend, baseBranch: trimmed || undefined };
 }
 
 /**

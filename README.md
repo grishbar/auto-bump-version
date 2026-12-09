@@ -75,10 +75,16 @@ Or call the CLI after checkout:
 
 | Flag | Meaning |
 | --- | --- |
-| `--check-only` | Verify `current >= origin`; no writes. Incompatible with `--post-rebase`. |
+| `--check-only` | Verify `current >= origin`; no writes. |
 | `--post-rebase` | If equal or behind origin, bump to origin patch+1, stage, and `git commit --amend --no-edit --no-verify`. |
+| `--commit` | Increment the last numeric segment of the version in HEAD and create a commit with the version as its subject and a `Changelog: exclude` trailer. |
+| `--amend` | Increment the last numeric segment of the version in HEAD, amend HEAD, and insert the version on the line after the subject. |
 | `--base-branch <name>` | Compare against `origin/<name>` instead of `main`. Also `--base-branch=<name>`. |
 | `init` | Write Husky hooks and a GitHub Actions workflow. Asks for the default branch unless `--yes` / `--base-branch` is set. |
+
+Use at most one of `--check-only`, `--post-rebase`, `--commit`, and `--amend`.
+
+Run `--commit` or `--amend` after merging to the release branch. Both skip a repeat bump when HEAD already records the version for that mode. With `CI` and `CI_COMMIT_BRANCH` (or `CI_COMMIT_REF_NAME`) set, the CLI pushes to `origin`. The branch variable supplies the target for a detached checkout. Configure Git author details and push credentials in the job. `--amend` requires permission to force-push and uses a lease tied to the original HEAD.
 
 ## Environment
 

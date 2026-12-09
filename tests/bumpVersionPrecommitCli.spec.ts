@@ -88,6 +88,47 @@ function runCli(
 }
 
 describe('bumpVersionPrecommit CLI', () => {
+  test('--commit adds a version commit with a changelog trailer and skips it on rerun', () => {
+    const { workDir } = createFixture({ originVersion: '1.2.3.4' });
+    fs.writeFileSync(path.join(workDir, 'staged.txt'), 'staged');
+    git(workDir, ['add', 'staged.txt']);
+
+    expect(runCli(workDir, ['--commit']).status).toBe(0);
+    expect(readVersion(workDir)).toBe('1.2.3.5');
+    expect(git(workDir, ['log', '-1', '--format=%B']).trim()).toBe('1.2.3.5\n\nChangelog: exclude');
+    expect(git(workDir, ['diff', '--cached', '--name-only']).trim()).toBe('staged.txt');
+
+    const head = git(workDir, ['rev-parse', 'HEAD']);
+    expect(runCli(workDir, ['--commit']).status).toBe(0);
+    expect(git(workDir, ['rev-parse', 'HEAD'])).toBe(head);
+  });
+
+  test('--amend preserves the message body and trailers and force-pushes from detached GitLab CI', () => {
+    const { root, workDir } = createFixture({ originVersion: '1.2.3' });
+    git(workDir, ['commit', '--amend', '-m', 'Feature', '-m', 'Body', '-m', 'Changelog: added']);
+    git(workDir, ['push', '--force-with-lease', 'origin', 'main']);
+    git(workDir, ['checkout', '--detach']);
+    const env = { CI: 'true', CI_COMMIT_BRANCH: 'main' };
+
+    expect(runCli(workDir, ['--amend'], env).status).toBe(0);
+    expect(git(workDir, ['log', '-1', '--format=%B']).trim()).toBe(
+      'Feature\n1.2.4\n\nBody\n\nChangelog: added'
+    );
+    expect(readVersion(workDir)).toBe('1.2.4');
+    expect(git(workDir, ['rev-list', '--count', 'HEAD']).trim()).toBe('1');
+
+    const head = git(workDir, ['rev-parse', 'HEAD']);
+    expect(git(path.join(root, 'origin.git'), ['rev-parse', 'refs/heads/main'])).toBe(head);
+    expect(runCli(workDir, ['--amend'], env).status).toBe(0);
+    expect(git(workDir, ['rev-parse', 'HEAD'])).toBe(head);
+  });
+
+  test('rejects combining the release flags', () => {
+    const { workDir } = createFixture({ originVersion: '1.2.3' });
+    expect(runCli(workDir, ['--commit', '--amend']).status).toBe(1);
+    expect(readVersion(workDir)).toBe('1.2.3');
+  });
+
   test('bumps patch and stages package.json when version equals origin', () => {
     const { workDir } = createFixture({ originVersion: '1.0.0' });
     const result = runCli(workDir);
