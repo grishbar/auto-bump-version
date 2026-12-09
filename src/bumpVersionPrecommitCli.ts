@@ -53,13 +53,16 @@ import {
   msgSkipRebaseOrCherryPick,
 } from './messages.js';
 
+const argv = process.argv.slice(2);
+const REQUIRE_INCREASE = argv.includes('--require-increase');
+
 const {
   checkOnly: CHECK_ONLY,
   postRebase: POST_REBASE,
   commit: COMMIT,
   amend: AMEND,
   baseBranch: CLI_BASE_BRANCH,
-} = parseBumpVersionCliArgs(process.argv.slice(2));
+} = parseBumpVersionCliArgs(argv);
 
 function resolveHostProjectRoot(): string {
   const fromEnv = process.env.BUMP_VERSION_PROJECT_ROOT ?? process.env.VERSION_CHECK_ROOT;
@@ -102,14 +105,13 @@ function resolveCliBaseBranch(): string {
   });
 }
 
-function tryFetchOriginBranch(branch: string, cwd: string): void {
+function tryFetchOriginBranch(branch: string, cwd: string): boolean {
   // --depth=1 only in CI (--check-only): on dev machines it would shallow the whole repo
-  const fetchArgs = ['fetch', 'origin', branch, ...(CHECK_ONLY ? ['--depth=1'] : [])];
-  // Failures are intentionally ignored: offline or no remote means use last fetched origin/<branch>.
-  spawnSync('git', fetchArgs, {
+  const fetchArgs = ['fetch', 'origin', `refs/heads/${branch}`, ...(CHECK_ONLY ? ['--depth=1'] : [])];
+  return spawnSync('git', fetchArgs, {
     cwd,
     stdio: ['ignore', 'ignore', 'ignore'],
-  });
+  }).status === 0;
 }
 
 /** Skip version gate during rebase/cherry-pick so git `--continue` can finish. */
@@ -126,10 +128,9 @@ function shouldSkipForRebaseOrCherryPick(cwd: string): boolean {
   }
 }
 
-function getOriginBranchPackageVersion(branch: string, projectRoot: string, packageJsonGitPath: string): string | null {
-  const ref = `origin/${branch}`;
+function getOriginBranchPackageVersion(ref: string, projectRoot: string, packageJsonGitPath: string): string | null {
   try {
-    const out = execSync(`git show ${ref}:${packageJsonGitPath}`, {
+    const out = execFileSync('git', ['show', `${ref}:${packageJsonGitPath}`], {
       encoding: 'utf-8',
       cwd: projectRoot,
     });
@@ -249,7 +250,6 @@ function runReleaseBump(rootDir: string, packagePath: string, pkgGitPath: string
 }
 
 function main(): void {
-  const argv = process.argv.slice(2);
   if (argv[0] === 'init') {
     const rootDir = (() => {
       try {
@@ -273,6 +273,11 @@ function main(): void {
 
   if ([CHECK_ONLY, POST_REBASE, COMMIT, AMEND].filter(Boolean).length > 1) {
     console.error('Use only one of --check-only, --post-rebase, --commit and --amend.');
+    process.exit(1);
+  }
+
+  if (REQUIRE_INCREASE && !CHECK_ONLY) {
+    console.error('--require-increase must be used with --check-only.');
     process.exit(1);
   }
 
@@ -300,15 +305,24 @@ function main(): void {
   }
 
   const baseBranch = resolveCliBaseBranch();
-  tryFetchOriginBranch(baseBranch, rootDir);
+  const fetched = tryFetchOriginBranch(baseBranch, rootDir);
+  if (REQUIRE_INCREASE && !fetched) {
+    console.error(`Could not fetch origin/${baseBranch} for the strict version check.`);
+    process.exit(1);
+  }
 
   const source = CHECK_ONLY ? fs.readFileSync(packagePath, 'utf-8') :
     execFileSync('git', ['show', `${POST_REBASE ? 'HEAD' : ''}:${pkgGitPath}`], { cwd: rootDir, encoding: 'utf-8' });
   const pkg = JSON.parse(source) as PackageJson;
   const currentVersion = pkg.version;
-  if (!currentVersion) process.exit(0);
+  if (!currentVersion && !REQUIRE_INCREASE) process.exit(0);
+  if (typeof currentVersion !== 'string' || !currentVersion) {
+    console.error('package.json must contain a version.');
+    process.exit(1);
+  }
 
-  const originVersion = getOriginBranchPackageVersion(baseBranch, rootDir, pkgGitPath);
+  const baseRef = REQUIRE_INCREASE ? 'FETCH_HEAD' : `origin/${baseBranch}`;
+  const originVersion = getOriginBranchPackageVersion(baseRef, rootDir, pkgGitPath);
   if (originVersion == null) {
     console.error(msgMissingOriginVersion(baseBranch));
     process.exit(1);
@@ -324,6 +338,11 @@ function main(): void {
 
   if (cmp < 0 && !POST_REBASE) {
     console.error(msgBehindOrigin(currentVersion, originVersion, baseBranch));
+    process.exit(1);
+  }
+
+  if (REQUIRE_INCREASE && cmp === 0) {
+    console.error(`package.json version ${currentVersion} must be higher than origin/${baseBranch} (${originVersion}).`);
     process.exit(1);
   }
 

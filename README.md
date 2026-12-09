@@ -71,11 +71,22 @@ Or call the CLI after checkout:
 - run: npx auto-bump-version --check-only --base-branch main
 ```
 
+### GitLab CI
+
+To require the merge request version to be strictly higher than its target branch:
+
+```sh
+npx auto-bump-version --check-only --require-increase
+```
+
+The CLI uses `CI_MERGE_REQUEST_TARGET_BRANCH_NAME` by default on GitLab. The strict check fails if it cannot fetch the current target branch.
+
 ## Flags
 
 | Flag | Meaning |
 | --- | --- |
 | `--check-only` | Verify `current >= origin`; no writes. |
+| `--require-increase` | Use with `--check-only` to require `current > origin` and a successful fetch. |
 | `--post-rebase` | If equal or behind origin, bump to origin patch+1, stage, and `git commit --amend --no-edit --no-verify`. |
 | `--commit` | Increment the last numeric segment of the version in HEAD and create a commit with the version as its subject and a `Changelog: exclude` trailer. |
 | `--amend` | Increment the last numeric segment of the version in HEAD, amend HEAD, and insert the version on the line after the subject. |

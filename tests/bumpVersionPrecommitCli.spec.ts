@@ -169,6 +169,30 @@ describe('bumpVersionPrecommit CLI', () => {
     expect(fs.readFileSync(path.join(workDir, 'package.json'), 'utf-8')).toBe(before);
   });
 
+  test.each([
+    ['1.0.0', 1],
+    ['1.0.1', 1],
+    ['1.0.2', 0],
+  ] as const)('checks version %s against the GitLab target in strict mode', (version, status) => {
+    const { workDir } = createFixture({ originVersion: '1.0.1', localVersion: version, branch: 'develop' });
+    const result = runCli(workDir, ['--check-only', '--require-increase'], {
+      CI_MERGE_REQUEST_TARGET_BRANCH_NAME: 'develop',
+    });
+
+    expect(result.status).toBe(status);
+    expect(readVersion(workDir)).toBe(version);
+  });
+
+  test('strict mode fails when the remote base cannot be fetched', () => {
+    const { workDir } = createFixture({ originVersion: '1.0.0', localVersion: '1.0.1' });
+    git(workDir, ['remote', 'set-url', 'origin', './nonexistent']);
+
+    const result = runCli(workDir, ['--check-only', '--require-increase']);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Could not fetch origin/main');
+  });
+
   test('skips when REBASE_HEAD is present', () => {
     const { workDir } = createFixture({ originVersion: '1.0.0' });
     const gitDir = git(workDir, ['rev-parse', '--git-dir']).trim();
