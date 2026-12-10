@@ -148,7 +148,6 @@ describe('isRebaseOrCherryPickInProgress', () => {
 
   test('detects cherry-pick and rebase markers', () => {
     expect(isRebaseOrCherryPickInProgress((m) => m === 'CHERRY_PICK_HEAD')).toBe(true);
-    expect(isRebaseOrCherryPickInProgress((m) => m === 'REBASE_HEAD')).toBe(true);
     expect(isRebaseOrCherryPickInProgress((m) => m === 'rebase-merge')).toBe(true);
     expect(isRebaseOrCherryPickInProgress((m) => m === 'rebase-apply')).toBe(true);
   });

@@ -117,7 +117,6 @@ export function resolveBaseBranch(options: {
 /** Marker names under `.git` that mean rebase or cherry-pick is in progress. */
 export const GIT_REBASE_OR_CHERRY_PICK_MARKERS = [
   'CHERRY_PICK_HEAD',
-  'REBASE_HEAD',
   'rebase-merge',
   'rebase-apply',
 ] as const;

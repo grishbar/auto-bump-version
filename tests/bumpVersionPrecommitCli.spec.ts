@@ -193,15 +193,14 @@ describe('bumpVersionPrecommit CLI', () => {
     expect(result.stderr).toContain('Could not fetch origin/main');
   });
 
-  test('skips when REBASE_HEAD is present', () => {
+  test('bumps when only a stale REBASE_HEAD remains', () => {
     const { workDir } = createFixture({ originVersion: '1.0.0' });
     const gitDir = git(workDir, ['rev-parse', '--git-dir']).trim();
-    fs.writeFileSync(path.join(workDir, gitDir, 'REBASE_HEAD'), 'dummy\n');
+    fs.writeFileSync(path.join(workDir, gitDir, 'REBASE_HEAD'), git(workDir, ['rev-parse', 'HEAD']));
     const result = runCli(workDir);
 
     expect(result.status).toBe(0);
-    expect(result.stdout).toContain('Skipping the version bump because a rebase or cherry-pick is in progress');
-    expect(readVersion(workDir)).toBe('1.0.0');
+    expect(readVersion(workDir)).toBe('1.0.1');
   });
 
   test('exits 1 when --check-only and --post-rebase are used together', () => {
