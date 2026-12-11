@@ -4,6 +4,7 @@ import {
   msgBumped,
   msgCheckOnlyOk,
   msgConflictingFlags,
+  msgSkipBranchPrefix,
   msgSkipRebaseOrCherryPick,
 } from '../src/messages';
 
@@ -16,6 +17,9 @@ describe('CLI messages', () => {
     expect(msgCheckOnlyOk('1.0.1', '1.0.0', 'main')).toContain('Version looks good');
     expect(msgAlreadyAhead('1.0.2', '1.0.0', 'main')).toContain('Nothing to do');
     expect(msgSkipRebaseOrCherryPick()).toContain('rebase or cherry-pick');
+    expect(msgSkipBranchPrefix('release/1.2', 'release')).toBe(
+      'Skipping automatic versioning on release/1.2 because the branch starts with "release".'
+    );
     expect(msgConflictingFlags()).toContain('Use one or the other');
   });
 });

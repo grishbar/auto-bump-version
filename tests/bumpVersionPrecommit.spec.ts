@@ -4,6 +4,7 @@ import {
   DEFAULT_BASE_BRANCH,
   GIT_REBASE_OR_CHERRY_PICK_MARKERS,
   isRebaseOrCherryPickInProgress,
+  matchingSkipBranchPrefix,
   nextVersionAgainstOrigin,
   parseBumpVersionCliArgs,
   parseProjectVersion,
@@ -18,6 +19,7 @@ describe('parseBumpVersionCliArgs', () => {
       commit: false,
       amend: false,
       baseBranch: undefined,
+      skipBranchPrefixes: [],
     });
   });
 
@@ -28,6 +30,7 @@ describe('parseBumpVersionCliArgs', () => {
       commit: false,
       amend: false,
       baseBranch: 'master',
+      skipBranchPrefixes: [],
     });
     expect(parseBumpVersionCliArgs(['--base-branch=release/1.0'])).toEqual({
       checkOnly: false,
@@ -35,6 +38,7 @@ describe('parseBumpVersionCliArgs', () => {
       commit: false,
       amend: false,
       baseBranch: 'release/1.0',
+      skipBranchPrefixes: [],
     });
   });
 
@@ -51,6 +55,7 @@ describe('parseBumpVersionCliArgs', () => {
       commit: false,
       amend: false,
       baseBranch: 'main',
+      skipBranchPrefixes: [],
     });
   });
 
@@ -61,6 +66,7 @@ describe('parseBumpVersionCliArgs', () => {
       commit: false,
       amend: false,
       baseBranch: undefined,
+      skipBranchPrefixes: [],
     });
   });
 
@@ -71,7 +77,31 @@ describe('parseBumpVersionCliArgs', () => {
       commit: false,
       amend: false,
       baseBranch: undefined,
+      skipBranchPrefixes: [],
     });
+  });
+
+  test('parses repeatable --skip-branch-prefix and treats a trailing * as the same prefix', () => {
+    expect(parseBumpVersionCliArgs([
+      '--skip-branch-prefix', 'release',
+      '--skip-branch-prefix=hotfix*',
+      '--skip-branch-prefix', 'release*',
+      '--base-branch', 'main',
+    ])).toEqual({
+      checkOnly: false,
+      postRebase: false,
+      commit: false,
+      amend: false,
+      baseBranch: 'main',
+      skipBranchPrefixes: ['release', 'hotfix'],
+    });
+  });
+
+  test('ignores empty --skip-branch-prefix values', () => {
+    expect(parseBumpVersionCliArgs(['--skip-branch-prefix', '--check-only']).skipBranchPrefixes).toEqual([]);
+    expect(parseBumpVersionCliArgs(['--skip-branch-prefix=']).skipBranchPrefixes).toEqual([]);
+    expect(parseBumpVersionCliArgs(['--skip-branch-prefix', '*']).skipBranchPrefixes).toEqual([]);
+    expect(parseBumpVersionCliArgs(['--skip-branch-prefix', '  ']).skipBranchPrefixes).toEqual([]);
   });
 
   test('ignores unknown arguments', () => {
@@ -81,7 +111,24 @@ describe('parseBumpVersionCliArgs', () => {
       commit: false,
       amend: false,
       baseBranch: undefined,
+      skipBranchPrefixes: [],
     });
+  });
+});
+
+describe('matchingSkipBranchPrefix', () => {
+  test('matches a branch that starts with the prefix', () => {
+    expect(matchingSkipBranchPrefix('release/1.2', ['release'])).toBe('release');
+    expect(matchingSkipBranchPrefix('release', ['release'])).toBe('release');
+    expect(matchingSkipBranchPrefix('release-hotfix', ['release/'])).toBeUndefined();
+    expect(matchingSkipBranchPrefix('release/1.2', ['release/'])).toBe('release/');
+  });
+
+  test('returns the first matching prefix and ignores other branches', () => {
+    expect(matchingSkipBranchPrefix('hotfix/1', ['release', 'hot'])).toBe('hot');
+    expect(matchingSkipBranchPrefix('feature/release-notes', ['release'])).toBeUndefined();
+    expect(matchingSkipBranchPrefix('main', [])).toBeUndefined();
+    expect(matchingSkipBranchPrefix('HEAD', ['H'])).toBeUndefined();
   });
 });
 

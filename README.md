@@ -29,6 +29,13 @@ Pre-commit (same pattern as a typical `node …/bumpVersionPrecommitCli.js` hook
 npx auto-bump-version
 ```
 
+Skip automatic versioning on branches whose names start with a prefix. `release` and `release*` match `release`, `release/1.2`, and `release-hotfix`. Quote a value that contains `*` so the shell does not expand it. Repeat the flag for another prefix. Put the same flags on `post-rewrite` when a rebase on those branches should stay quiet too. `--commit` and `--amend` still bump on a matching branch. The same flag also skips `--check-only`.
+
+```sh
+# .husky/pre-commit
+npx auto-bump-version --skip-branch-prefix release --skip-branch-prefix hotfix
+```
+
 After rebase, bump and amend only when the hook argument is `rebase` (skip `amend` to avoid a loop):
 
 ```sh
@@ -91,6 +98,7 @@ The CLI uses `CI_MERGE_REQUEST_TARGET_BRANCH_NAME` by default on GitLab. The str
 | `--commit` | Increment the last numeric segment of the version in HEAD and create a commit with the version as its subject and a `Changelog: exclude` trailer. |
 | `--amend` | Increment the last numeric segment of the version in HEAD, amend HEAD, and insert the version on the line after the subject. |
 | `--base-branch <name>` | Compare against `origin/<name>` instead of `main`. Also `--base-branch=<name>`. |
+| `--skip-branch-prefix <prefix>` | Skip the automatic bump when the current branch starts with `<prefix>`. Repeat the flag for several prefixes. Also `--skip-branch-prefix=<prefix>`. A trailing `*` is optional (`release` and `release*` match the same branches). `--commit` and `--amend` still run. |
 | `init` | Write Husky hooks and a GitHub Actions workflow. Asks for the default branch unless `--yes` / `--base-branch` is set. |
 
 Use at most one of `--check-only`, `--post-rebase`, `--commit`, and `--amend`.
@@ -130,7 +138,7 @@ bumpPatch('14.2.1'); // '14.2.2'
 nextVersionAgainstOrigin('14.2.1', '14.2.5'); // { cmp: -1, next: '14.2.6' }
 ```
 
-Also exported: `parseBumpVersionCliArgs`, `isRebaseOrCherryPickInProgress`, `DEFAULT_BASE_BRANCH`, `GIT_REBASE_OR_CHERRY_PICK_MARKERS`.
+Also exported: `parseBumpVersionCliArgs`, `matchingSkipBranchPrefix`, `isRebaseOrCherryPickInProgress`, `DEFAULT_BASE_BRANCH`, `GIT_REBASE_OR_CHERRY_PICK_MARKERS`.
 
 ## License
 

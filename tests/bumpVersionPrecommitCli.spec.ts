@@ -139,6 +139,48 @@ describe('bumpVersionPrecommit CLI', () => {
     expect(git(workDir, ['diff', '--cached', '--name-only']).trim()).toBe('package.json');
   });
 
+  test('skips the bump on a branch that starts with --skip-branch-prefix', () => {
+    const { workDir } = createFixture({ originVersion: '1.0.0', branch: 'release/1.2' });
+    const result = runCli(workDir, ['--skip-branch-prefix', 'release*']);
+
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('Skipping automatic versioning on release/1.2');
+    expect(result.stdout).toContain('starts with "release"');
+    expect(readVersion(workDir)).toBe('1.0.0');
+    expect(git(workDir, ['diff', '--cached', '--name-only']).trim()).toBe('');
+  });
+
+  test('still bumps a branch outside the skipped prefixes', () => {
+    const { workDir } = createFixture({ originVersion: '1.0.0', branch: 'feature/release-notes' });
+    const result = runCli(workDir, [
+      '--base-branch', 'feature/release-notes',
+      '--skip-branch-prefix', 'release',
+      '--skip-branch-prefix', 'hotfix',
+    ]);
+
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('Bumped package.json 1.0.0 → 1.0.1');
+    expect(readVersion(workDir)).toBe('1.0.1');
+  });
+
+  test('--post-rebase stays quiet on a skipped branch prefix', () => {
+    const { workDir } = createFixture({ originVersion: '1.0.0', branch: 'release' });
+    const result = runCli(workDir, ['--post-rebase', '--skip-branch-prefix', 'release']);
+
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('Skipping automatic versioning on release');
+    expect(readVersion(workDir)).toBe('1.0.0');
+    expect(git(workDir, ['log', '-1', '--format=%s']).trim()).toBe('init');
+  });
+
+  test('--commit still bumps on a skipped branch prefix', () => {
+    const { workDir } = createFixture({ originVersion: '1.2.3', branch: 'release/1.0' });
+    const result = runCli(workDir, ['--commit', '--skip-branch-prefix', 'release']);
+
+    expect(result.status).toBe(0);
+    expect(readVersion(workDir)).toBe('1.2.4');
+  });
+
   test('is a no-op when version is already ahead of origin', () => {
     const { workDir } = createFixture({ originVersion: '1.0.0', localVersion: '1.0.1' });
     const before = fs.readFileSync(path.join(workDir, 'package.json'), 'utf-8');

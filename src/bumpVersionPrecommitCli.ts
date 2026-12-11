@@ -3,6 +3,9 @@
 /**
  * Pre-commit: ensure package.json version is not less than origin/<base> (default main).
  * Override the base with `--base-branch <name>` (or `--base-branch=<name>`).
+ * `--skip-branch-prefix <prefix>` (repeatable) skips this automatic bump when the
+ * current branch starts with that prefix (`release` and `release*` are the same).
+ * `--commit` and `--amend` still run on those branches.
  * If it equals origin, bumps patch and stages package.json.
  * Always reads the baseline from origin/<branch> only (not the local branch tip).
  *
@@ -34,6 +37,7 @@ import {
   commitMessageRecordsVersion,
   isBumpCommitSubject,
   isRebaseOrCherryPickInProgress,
+  matchingSkipBranchPrefix,
   nextVersionAgainstOrigin,
   parseBumpVersionCliArgs,
   resolveBaseBranch,
@@ -50,6 +54,7 @@ import {
   msgMissingOriginVersion,
   msgPackageJsonNotFound,
   msgPackageJsonOutsideGit,
+  msgSkipBranchPrefix,
   msgSkipRebaseOrCherryPick,
 } from './messages.js';
 
@@ -62,6 +67,7 @@ const {
   commit: COMMIT,
   amend: AMEND,
   baseBranch: CLI_BASE_BRANCH,
+  skipBranchPrefixes: SKIP_BRANCH_PREFIXES,
 } = parseBumpVersionCliArgs(argv);
 
 function resolveHostProjectRoot(): string {
@@ -112,6 +118,18 @@ function tryFetchOriginBranch(branch: string, cwd: string): boolean {
     cwd,
     stdio: ['ignore', 'ignore', 'ignore'],
   }).status === 0;
+}
+
+function currentBranchName(cwd: string): string | null {
+  try {
+    const name = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
+      cwd,
+      encoding: 'utf-8',
+    }).trim();
+    return name || null;
+  } catch {
+    return null;
+  }
 }
 
 /** Skip version gate during rebase/cherry-pick so git `--continue` can finish. */
@@ -293,6 +311,15 @@ function main(): void {
       process.exit(1);
     }
     return;
+  }
+
+  if (SKIP_BRANCH_PREFIXES.length > 0) {
+    const branch = currentBranchName(rootDir);
+    const matchedPrefix = branch ? matchingSkipBranchPrefix(branch, SKIP_BRANCH_PREFIXES) : undefined;
+    if (branch && matchedPrefix) {
+      console.log(msgSkipBranchPrefix(branch, matchedPrefix));
+      process.exit(0);
+    }
   }
 
   // post-rewrite runs before Git removes rebase markers; only pre-commit skips those.

@@ -8,6 +8,10 @@ export function msgSkipRebaseOrCherryPick(): string {
   return 'Skipping the version bump because a rebase or cherry-pick is in progress.';
 }
 
+export function msgSkipBranchPrefix(branch: string, prefix: string): string {
+  return `Skipping automatic versioning on ${branch} because the branch starts with "${prefix}".`;
+}
+
 export function msgMissingOriginVersion(branch: string): string {
   return `Could not read the version from origin/${branch}. Fetch that branch and try again.`;
 }

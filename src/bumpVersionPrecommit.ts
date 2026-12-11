@@ -16,6 +16,12 @@ export type BumpVersionCliFlags = {
   amend: boolean;
   /** Explicit `--base-branch`; undefined means use the default / CI env fallback. */
   baseBranch: string | undefined;
+  /**
+   * Branch-name prefixes from `--skip-branch-prefix`.
+   * Automatic bumping is skipped when the current branch starts with one of these.
+   * A trailing `*` in the CLI value is dropped, so `release` and `release*` match the same branches.
+   */
+  skipBranchPrefixes: string[];
 };
 
 /** Previous `--commit` subject. Still recognized so an already bumped HEAD is not bumped again. */
@@ -59,9 +65,38 @@ export function appendVersionToCommitMessage(message: string, version: string): 
 }
 
 /**
+ * Prefix stored from `--skip-branch-prefix`.
+ * A trailing `*` is a wildcard marker (`release*` and `release` are the same prefix).
+ */
+export function normalizeSkipBranchPrefix(raw: string | undefined): string {
+  let prefix = raw?.trim() ?? '';
+  if (prefix.endsWith('*')) prefix = prefix.slice(0, -1).trim();
+  return prefix;
+}
+
+function addSkipBranchPrefix(prefixes: string[], raw: string | undefined): void {
+  const prefix = normalizeSkipBranchPrefix(raw);
+  if (prefix && !prefixes.includes(prefix)) prefixes.push(prefix);
+}
+
+/**
+ * First configured prefix that `branch` starts with.
+ * Detached `HEAD` never matches, so a prefix check does not skip that checkout.
+ */
+export function matchingSkipBranchPrefix(
+  branch: string,
+  prefixes: readonly string[],
+): string | undefined {
+  const name = branch.trim();
+  if (!name || name === 'HEAD') return undefined;
+  return prefixes.find((prefix) => prefix.length > 0 && name.startsWith(prefix));
+}
+
+/**
  * Parse argv after node/script (`process.argv.slice(2)`).
  * Supports `--check-only`, `--post-rebase`, `--commit`, `--amend`,
- * `--base-branch <name>` and `--base-branch=<name>`.
+ * `--base-branch <name>` and `--base-branch=<name>`,
+ * `--skip-branch-prefix <prefix>` and `--skip-branch-prefix=<prefix>` (repeatable).
  */
 export function parseBumpVersionCliArgs(argv: string[]): BumpVersionCliFlags {
   const checkOnly = argv.includes('--check-only');
@@ -69,24 +104,36 @@ export function parseBumpVersionCliArgs(argv: string[]): BumpVersionCliFlags {
   const commit = argv.includes('--commit');
   const amend = argv.includes('--amend');
   let baseBranch: string | undefined;
+  const skipBranchPrefixes: string[] = [];
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === '--base-branch') {
+    if (arg === '--base-branch' || arg === '--skip-branch-prefix') {
       const next = argv[i + 1];
-      if (next && !next.startsWith('-')) {
-        baseBranch = next;
-        i += 1;
-      }
+      const value = next && !next.startsWith('-') ? next : undefined;
+      if (value !== undefined) i += 1;
+      if (arg === '--base-branch') baseBranch = value;
+      else addSkipBranchPrefix(skipBranchPrefixes, value);
       continue;
     }
     if (arg.startsWith('--base-branch=')) {
       baseBranch = arg.slice('--base-branch='.length);
+      continue;
+    }
+    if (arg.startsWith('--skip-branch-prefix=')) {
+      addSkipBranchPrefix(skipBranchPrefixes, arg.slice('--skip-branch-prefix='.length));
     }
   }
 
   const trimmed = baseBranch?.trim();
-  return { checkOnly, postRebase, commit, amend, baseBranch: trimmed || undefined };
+  return {
+    checkOnly,
+    postRebase,
+    commit,
+    amend,
+    baseBranch: trimmed || undefined,
+    skipBranchPrefixes,
+  };
 }
 
 /**
