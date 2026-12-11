@@ -15,8 +15,13 @@
  * when the in-progress commit still has a version below origin/main.
  *
  * After rebase: run with --post-rebase (Husky `.husky/post-rewrite`, only when "$1" is rebase).
- * If version is equal to or behind origin, bumps to origin patch+1 and amends HEAD
- * (`git commit --amend --no-edit --no-verify`). Skip the hook when "$1" is amend to avoid a loop.
+ * Bumps only when HEAD is a branch other than the base branch, the branch is not skipped,
+ * the rebase landed on that base branch, and this branch has at least one commit that
+ * the base branch does not. If the version is equal to or behind origin, bumps to origin
+ * patch+1 and amends HEAD (`git commit --amend --no-edit --no-verify`).
+ * `--commit-on-rebase` records that bump as a new commit.
+ * `--no-bump-on-rebase` leaves the version unchanged.
+ * Skip the hook when "$1" is amend to avoid a loop.
  *
  * CI: run with --check-only (uses --base-branch if set, else CI_MERGE_REQUEST_TARGET_BRANCH_NAME; shallow fetch).
  * Local pre-commit: full fetch (no --depth=1) so the repo stays non-shallow.
@@ -49,12 +54,20 @@ import {
   msgBehindOrigin,
   msgBumped,
   msgCheckOnlyOk,
+  msgCommitOnRebaseRequiresPostRebase,
   msgConflictingFlags,
   msgInvalidVersions,
   msgMissingOriginVersion,
   msgPackageJsonNotFound,
   msgPackageJsonOutsideGit,
+  msgRebaseBumpFlagsConflict,
+  msgRebaseCommitted,
   msgSkipBranchPrefix,
+  msgSkipBumpOnRebase,
+  msgSkipRebaseDetached,
+  msgSkipRebaseNoUniqueCommits,
+  msgSkipRebaseNotOntoBase,
+  msgSkipRebaseOnBaseBranch,
   msgSkipRebaseOrCherryPick,
 } from './messages.js';
 
@@ -68,6 +81,8 @@ const {
   amend: AMEND,
   baseBranch: CLI_BASE_BRANCH,
   skipBranchPrefixes: SKIP_BRANCH_PREFIXES,
+  noBumpOnRebase: NO_BUMP_ON_REBASE,
+  commitOnRebase: COMMIT_ON_REBASE,
 } = parseBumpVersionCliArgs(argv);
 
 function resolveHostProjectRoot(): string {
@@ -130,6 +145,73 @@ function currentBranchName(cwd: string): string | null {
   } catch {
     return null;
   }
+}
+
+function refCommit(cwd: string, ref: string): string | null {
+  const result = spawnSync('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], {
+    cwd,
+    encoding: 'utf-8',
+  });
+  if (result.status !== 0) return null;
+  const sha = result.stdout.trim();
+  return sha || null;
+}
+
+/** SHA recorded in rebase-merge/onto or rebase-apply/onto while post-rewrite is running. */
+function readRebaseOnto(cwd: string): string | null {
+  for (const dir of ['rebase-merge', 'rebase-apply']) {
+    let ontoPath: string;
+    try {
+      ontoPath = execFileSync('git', ['rev-parse', '--git-path', `${dir}/onto`], {
+        cwd,
+        encoding: 'utf-8',
+      }).trim();
+    } catch {
+      continue;
+    }
+    const abs = path.isAbsolute(ontoPath) ? ontoPath : path.resolve(cwd, ontoPath);
+    if (!fs.existsSync(abs)) continue;
+    const recorded = fs.readFileSync(abs, 'utf-8').trim();
+    if (!recorded) continue;
+    return refCommit(cwd, recorded) ?? recorded;
+  }
+  return null;
+}
+
+function countCommitsNotIn(cwd: string, ref: string): number | null {
+  const result = spawnSync('git', ['rev-list', '--count', `${ref}..HEAD`], {
+    cwd,
+    encoding: 'utf-8',
+  });
+  if (result.status !== 0) return null;
+  const count = Number(result.stdout.trim());
+  return Number.isInteger(count) ? count : null;
+}
+
+/**
+ * Why `--post-rebase` should leave the version alone.
+ * Null means this rebase should bump relative to the base branch.
+ * Compares the rebase target before fetching, so a newer origin tip does not hide the branch we rebased onto.
+ */
+function rebaseBumpSkipReason(cwd: string, baseBranch: string): string | null {
+  const branch = currentBranchName(cwd);
+  if (!branch || branch === 'HEAD') return msgSkipRebaseDetached();
+  if (branch === baseBranch) return msgSkipRebaseOnBaseBranch(branch);
+
+  const onto = readRebaseOnto(cwd);
+  const originRef = `origin/${baseBranch}`;
+  const originSha = refCommit(cwd, originRef);
+  const localSha = refCommit(cwd, baseBranch);
+  const ontoIsBase = onto != null && (onto === originSha || onto === localSha);
+  if (!ontoIsBase) return msgSkipRebaseNotOntoBase(baseBranch);
+
+  const comparisonRef = originSha ? originRef : baseBranch;
+  const unique = countCommitsNotIn(cwd, comparisonRef);
+  if (unique == null) {
+    throw new Error(`Could not list commits on this branch that are missing from ${baseBranch}.`);
+  }
+  if (unique < 1) return msgSkipRebaseNoUniqueCommits(baseBranch);
+  return null;
 }
 
 /** Skip version gate during rebase/cherry-pick so git `--continue` can finish. */
@@ -299,6 +381,21 @@ function main(): void {
     process.exit(1);
   }
 
+  if (COMMIT_ON_REBASE && !POST_REBASE) {
+    console.error(msgCommitOnRebaseRequiresPostRebase());
+    process.exit(1);
+  }
+
+  if (NO_BUMP_ON_REBASE && COMMIT_ON_REBASE) {
+    console.error(msgRebaseBumpFlagsConflict());
+    process.exit(1);
+  }
+
+  if (POST_REBASE && NO_BUMP_ON_REBASE) {
+    console.log(msgSkipBumpOnRebase());
+    process.exit(0);
+  }
+
   const rootDir = resolveHostProjectRoot();
   const packagePath = path.join(rootDir, 'package.json');
   const pkgGitPath = packageJsonPathInGitRepo(rootDir);
@@ -332,6 +429,19 @@ function main(): void {
   }
 
   const baseBranch = resolveCliBaseBranch();
+  if (POST_REBASE) {
+    try {
+      const skipReason = rebaseBumpSkipReason(rootDir, baseBranch);
+      if (skipReason) {
+        console.log(skipReason);
+        process.exit(0);
+      }
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : err);
+      process.exit(1);
+    }
+  }
+
   const fetched = tryFetchOriginBranch(baseBranch, rootDir);
   if (REQUIRE_INCREASE && !fetched) {
     console.error(`Could not fetch origin/${baseBranch} for the strict version check.`);
@@ -383,9 +493,20 @@ function main(): void {
     process.exit(0);
   }
 
-  applyVersion(rootDir, packagePath, pkgGitPath, pkg, currentVersion, newVersion,
-    POST_REBASE ? ['--amend', '--no-edit'] : undefined);
-  if (POST_REBASE) console.log(msgAmended());
+  const rebaseMessage = POST_REBASE && COMMIT_ON_REBASE ? bumpCommitSubject(newVersion) : undefined;
+  applyVersion(
+    rootDir,
+    packagePath,
+    pkgGitPath,
+    pkg,
+    currentVersion,
+    newVersion,
+    POST_REBASE
+      ? (COMMIT_ON_REBASE ? ['--cleanup=verbatim', '-F', '-'] : ['--amend', '--no-edit'])
+      : undefined,
+    rebaseMessage,
+  );
+  if (POST_REBASE) console.log(COMMIT_ON_REBASE ? msgRebaseCommitted() : msgAmended());
   console.log(msgBumped(currentVersion, newVersion, baseBranch, cmp < 0));
 
   process.exit(0);

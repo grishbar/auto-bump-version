@@ -22,6 +22,12 @@ export type BumpVersionCliFlags = {
    * A trailing `*` in the CLI value is dropped, so `release` and `release*` match the same branches.
    */
   skipBranchPrefixes: string[];
+  /** `--no-bump-on-rebase`: leave the version unchanged after a rebase. */
+  noBumpOnRebase: boolean;
+  /**
+   * `--commit-on-rebase`: with `--post-rebase`, record the bump in a new commit.
+   */
+  commitOnRebase: boolean;
 };
 
 /** Previous `--commit` subject. Still recognized so an already bumped HEAD is not bumped again. */
@@ -95,6 +101,7 @@ export function matchingSkipBranchPrefix(
 /**
  * Parse argv after node/script (`process.argv.slice(2)`).
  * Supports `--check-only`, `--post-rebase`, `--commit`, `--amend`,
+ * `--no-bump-on-rebase`, `--commit-on-rebase`,
  * `--base-branch <name>` and `--base-branch=<name>`,
  * `--skip-branch-prefix <prefix>` and `--skip-branch-prefix=<prefix>` (repeatable).
  */
@@ -103,6 +110,8 @@ export function parseBumpVersionCliArgs(argv: string[]): BumpVersionCliFlags {
   const postRebase = argv.includes('--post-rebase');
   const commit = argv.includes('--commit');
   const amend = argv.includes('--amend');
+  const noBumpOnRebase = argv.includes('--no-bump-on-rebase');
+  const commitOnRebase = argv.includes('--commit-on-rebase');
   let baseBranch: string | undefined;
   const skipBranchPrefixes: string[] = [];
 
@@ -133,6 +142,8 @@ export function parseBumpVersionCliArgs(argv: string[]): BumpVersionCliFlags {
     amend,
     baseBranch: trimmed || undefined,
     skipBranchPrefixes,
+    noBumpOnRebase,
+    commitOnRebase,
   };
 }
 

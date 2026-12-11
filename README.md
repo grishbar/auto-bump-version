@@ -7,7 +7,7 @@ A tiny utility with almost no setup: every new commit against the base branch bu
 
 ![Demo: a commit bumps the package.json patch version](./assets/demo.gif)
 
-It keeps the version **not below** `origin/<base>`. If local equals origin, it increments the patch and stages `package.json`. If it is behind, the hook fails (unless you run `--post-rebase`, which jumps to origin patch+1 and amends HEAD). Baseline is always `origin/<branch>`, never the local branch tip.
+It keeps the version **not below** `origin/<base>`. If local equals origin, it increments the patch and stages `package.json`. If it is behind, the hook fails (unless you run `--post-rebase`, which jumps to origin patch+1 and amends HEAD when the rebase was onto that base branch). Baseline is always `origin/<branch>`, never the local branch tip.
 
 The default comparison branch is **`main`**. Override with `--base-branch` (for example `--base-branch develop`).
 
@@ -36,12 +36,21 @@ Skip automatic versioning on branches whose names start with a prefix. `release`
 npx auto-bump-version --skip-branch-prefix release --skip-branch-prefix hotfix
 ```
 
-After rebase, bump and amend only when the hook argument is `rebase` (skip `amend` to avoid a loop):
+After rebase, bump only when the hook argument is `rebase` (skip `amend` to avoid a loop). The bump runs when all of these are true:
+
+- the current branch is not the base branch versions are compared against
+- the branch does not match `--skip-branch-prefix`
+- the rebase landed on that base branch (`develop`, `origin/develop`, and so on)
+- this branch has at least one commit that is not on the base branch
+
+The version is then raised relative to `origin/<base>` and amended into the last commit. Pass `--commit-on-rebase` to put that bump in a new commit (`<version>` subject and a `Changelog: exclude` trailer). Pass `--no-bump-on-rebase` to leave the version unchanged.
 
 ```sh
 # .husky/post-rewrite
 if [ "$1" = "rebase" ]; then
   npx auto-bump-version --post-rebase
+  # npx auto-bump-version --post-rebase --commit-on-rebase
+  # npx auto-bump-version --post-rebase --no-bump-on-rebase
 fi
 ```
 
@@ -94,14 +103,16 @@ The CLI uses `CI_MERGE_REQUEST_TARGET_BRANCH_NAME` by default on GitLab. The str
 | --- | --- |
 | `--check-only` | Verify `current >= origin`; no writes. |
 | `--require-increase` | Use with `--check-only` to require `current > origin` and a successful fetch. |
-| `--post-rebase` | If equal or behind origin, bump to origin patch+1, stage, and `git commit --amend --no-edit --no-verify`. |
+| `--post-rebase` | After a rebase onto the base branch, if this branch is not that base, is not skipped, and has a commit the base does not, bump to origin patch+1 when equal or behind and `git commit --amend --no-edit --no-verify`. |
+| `--commit-on-rebase` | With `--post-rebase`, record that bump as a new commit. |
+| `--no-bump-on-rebase` | With `--post-rebase`, leave the version unchanged. |
 | `--commit` | Increment the last numeric segment of the version in HEAD and create a commit with the version as its subject and a `Changelog: exclude` trailer. |
 | `--amend` | Increment the last numeric segment of the version in HEAD, amend HEAD, and insert the version on the line after the subject. |
 | `--base-branch <name>` | Compare against `origin/<name>` instead of `main`. Also `--base-branch=<name>`. |
 | `--skip-branch-prefix <prefix>` | Skip the automatic bump when the current branch starts with `<prefix>`. Repeat the flag for several prefixes. Also `--skip-branch-prefix=<prefix>`. A trailing `*` is optional (`release` and `release*` match the same branches). `--commit` and `--amend` still run. |
 | `init` | Write Husky hooks and a GitHub Actions workflow. Asks for the default branch unless `--yes` / `--base-branch` is set. |
 
-Use at most one of `--check-only`, `--post-rebase`, `--commit`, and `--amend`.
+Use at most one of `--check-only`, `--post-rebase`, `--commit`, and `--amend`. `--commit-on-rebase` only applies together with `--post-rebase`. `--no-bump-on-rebase` turns the post-rebase bump off.
 
 Run `--commit` or `--amend` after merging to the release branch. Both skip a repeat bump when HEAD already records the version for that mode. With `CI` and `CI_COMMIT_BRANCH` (or `CI_COMMIT_REF_NAME`) set, the CLI pushes to `origin`. The branch variable supplies the target for a detached checkout. Configure Git author details and push credentials in the job. `--amend` requires permission to force-push and uses a lease tied to the original HEAD.
 
@@ -144,4 +155,4 @@ Also exported: `parseBumpVersionCliArgs`, `matchingSkipBranchPrefix`, `isRebaseO
 
 MIT
 
-Pre-commit reads `package.json` from the Git index and stages only the updated indexed contents. Unstaged changes are preserved. After rebase, the post-rewrite hook reads HEAD and amends only its version, even while rebase markers still exist. Other staged changes remain pending. Cherry-pick skips local version checks.
+Pre-commit reads `package.json` from the Git index and stages only the updated indexed contents. Unstaged changes are preserved. After a rebase onto the base branch, the post-rewrite hook reads HEAD and amends only its version (or adds a version commit with `--commit-on-rebase`), even while rebase markers still exist. Other staged changes remain pending. A rebase onto any other branch, a rebase of the base branch itself, and a branch whose commits are already on the base leave the version unchanged. Cherry-pick skips local version checks.

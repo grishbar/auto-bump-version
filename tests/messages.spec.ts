@@ -3,8 +3,15 @@ import {
   msgBehindOrigin,
   msgBumped,
   msgCheckOnlyOk,
+  msgCommitOnRebaseRequiresPostRebase,
   msgConflictingFlags,
+  msgRebaseBumpFlagsConflict,
+  msgRebaseCommitted,
   msgSkipBranchPrefix,
+  msgSkipBumpOnRebase,
+  msgSkipRebaseNoUniqueCommits,
+  msgSkipRebaseNotOntoBase,
+  msgSkipRebaseOnBaseBranch,
   msgSkipRebaseOrCherryPick,
 } from '../src/messages';
 
@@ -21,5 +28,12 @@ describe('CLI messages', () => {
       'Skipping automatic versioning on release/1.2 because the branch starts with "release".'
     );
     expect(msgConflictingFlags()).toContain('Use one or the other');
+    expect(msgCommitOnRebaseRequiresPostRebase()).toContain('--post-rebase');
+    expect(msgRebaseBumpFlagsConflict()).toContain('--no-bump-on-rebase');
+    expect(msgSkipBumpOnRebase()).toContain('--no-bump-on-rebase');
+    expect(msgSkipRebaseOnBaseBranch('develop')).toContain('develop');
+    expect(msgSkipRebaseNotOntoBase('develop')).toContain('other than develop');
+    expect(msgSkipRebaseNoUniqueCommits('develop')).toContain('already on develop');
+    expect(msgRebaseCommitted()).toContain('new commit');
   });
 });

@@ -4,6 +4,38 @@ export function msgConflictingFlags(): string {
   return 'Cannot run --check-only and --post-rebase together. Use one or the other.';
 }
 
+export function msgCommitOnRebaseRequiresPostRebase(): string {
+  return '--commit-on-rebase must be used with --post-rebase.';
+}
+
+export function msgRebaseBumpFlagsConflict(): string {
+  return 'Cannot use --no-bump-on-rebase and --commit-on-rebase together.';
+}
+
+export function msgSkipBumpOnRebase(): string {
+  return 'Skipping the version bump after rebase because --no-bump-on-rebase is set.';
+}
+
+export function msgSkipRebaseDetached(): string {
+  return 'Skipping the version bump after rebase because HEAD is detached.';
+}
+
+export function msgSkipRebaseOnBaseBranch(branch: string): string {
+  return `Skipping the version bump after rebase because ${branch} is the branch versions are compared against.`;
+}
+
+export function msgSkipRebaseNotOntoBase(branch: string): string {
+  return `Skipping the version bump after rebase because this rebase targeted a branch other than ${branch}.`;
+}
+
+export function msgSkipRebaseNoUniqueCommits(branch: string): string {
+  return `Skipping the version bump after rebase because every commit on this branch is already on ${branch}.`;
+}
+
+export function msgRebaseCommitted(): string {
+  return 'Committed the version bump as a new commit.';
+}
+
 export function msgSkipRebaseOrCherryPick(): string {
   return 'Skipping the version bump because a rebase or cherry-pick is in progress.';
 }

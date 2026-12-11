@@ -18,6 +18,8 @@ describe('parseBumpVersionCliArgs', () => {
       postRebase: false,
       commit: false,
       amend: false,
+      noBumpOnRebase: false,
+      commitOnRebase: false,
       baseBranch: undefined,
       skipBranchPrefixes: [],
     });
@@ -29,6 +31,8 @@ describe('parseBumpVersionCliArgs', () => {
       postRebase: false,
       commit: false,
       amend: false,
+      noBumpOnRebase: false,
+      commitOnRebase: false,
       baseBranch: 'master',
       skipBranchPrefixes: [],
     });
@@ -37,6 +41,8 @@ describe('parseBumpVersionCliArgs', () => {
       postRebase: false,
       commit: false,
       amend: false,
+      noBumpOnRebase: false,
+      commitOnRebase: false,
       baseBranch: 'release/1.0',
       skipBranchPrefixes: [],
     });
@@ -54,6 +60,8 @@ describe('parseBumpVersionCliArgs', () => {
       postRebase: true,
       commit: false,
       amend: false,
+      noBumpOnRebase: false,
+      commitOnRebase: false,
       baseBranch: 'main',
       skipBranchPrefixes: [],
     });
@@ -65,6 +73,8 @@ describe('parseBumpVersionCliArgs', () => {
       postRebase: false,
       commit: false,
       amend: false,
+      noBumpOnRebase: false,
+      commitOnRebase: false,
       baseBranch: undefined,
       skipBranchPrefixes: [],
     });
@@ -76,6 +86,8 @@ describe('parseBumpVersionCliArgs', () => {
       postRebase: true,
       commit: false,
       amend: false,
+      noBumpOnRebase: false,
+      commitOnRebase: false,
       baseBranch: undefined,
       skipBranchPrefixes: [],
     });
@@ -92,6 +104,8 @@ describe('parseBumpVersionCliArgs', () => {
       postRebase: false,
       commit: false,
       amend: false,
+      noBumpOnRebase: false,
+      commitOnRebase: false,
       baseBranch: 'main',
       skipBranchPrefixes: ['release', 'hotfix'],
     });
@@ -104,12 +118,32 @@ describe('parseBumpVersionCliArgs', () => {
     expect(parseBumpVersionCliArgs(['--skip-branch-prefix', '  ']).skipBranchPrefixes).toEqual([]);
   });
 
+  test('parses rebase bump flags', () => {
+    expect(parseBumpVersionCliArgs(['--post-rebase', '--no-bump-on-rebase'])).toEqual({
+      checkOnly: false,
+      postRebase: true,
+      commit: false,
+      amend: false,
+      noBumpOnRebase: true,
+      commitOnRebase: false,
+      baseBranch: undefined,
+      skipBranchPrefixes: [],
+    });
+    expect(parseBumpVersionCliArgs(['--post-rebase', '--commit-on-rebase'])).toMatchObject({
+      postRebase: true,
+      commitOnRebase: true,
+      noBumpOnRebase: false,
+    });
+  });
+
   test('ignores unknown arguments', () => {
     expect(parseBumpVersionCliArgs(['--verbose', 'extra', '--check-only'])).toEqual({
       checkOnly: true,
       postRebase: false,
       commit: false,
       amend: false,
+      noBumpOnRebase: false,
+      commitOnRebase: false,
       baseBranch: undefined,
       skipBranchPrefixes: [],
     });

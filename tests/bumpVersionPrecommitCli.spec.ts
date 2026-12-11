@@ -270,9 +270,20 @@ describe('bumpVersionPrecommit CLI', () => {
     expect(readVersion(workDir)).toBe('1.0.0');
   });
 
+  function markRebaseOnto(workDir: string, sha: string): void {
+    const rebaseMerge = path.join(workDir, '.git', 'rebase-merge');
+    fs.mkdirSync(rebaseMerge, { recursive: true });
+    fs.writeFileSync(path.join(rebaseMerge, 'onto'), `${sha}\n`);
+  }
+
   test('post-rebase amends HEAD despite rebase markers and preserves staged edits', () => {
     const { workDir } = createFixture({ originVersion: '1.0.0' });
-    fs.mkdirSync(path.join(workDir, '.git', 'rebase-merge'));
+    const mainSha = git(workDir, ['rev-parse', 'main']).trim();
+    git(workDir, ['checkout', '-b', 'feature']);
+    fs.writeFileSync(path.join(workDir, 'feature.txt'), 'feature');
+    git(workDir, ['add', 'feature.txt']);
+    git(workDir, ['commit', '-m', 'feature']);
+    markRebaseOnto(workDir, mainSha);
     fs.writeFileSync(path.join(workDir, 'extra.txt'), 'pending');
     git(workDir, ['add', 'extra.txt']);
     fs.writeFileSync(path.join(workDir, 'package.json'), JSON.stringify({ name: 'host-app', version: '1.0.0', private: true }));
@@ -285,7 +296,106 @@ describe('bumpVersionPrecommit CLI', () => {
     expect(git(workDir, ['ls-tree', '--name-only', 'HEAD'])).not.toContain('extra.txt');
     expect(JSON.parse(git(workDir, ['show', ':package.json'])).private).toBe(true);
     expect(git(workDir, ['diff', '--cached', '--name-only'])).toContain('extra.txt');
+    expect(git(workDir, ['log', '-1', '--format=%s']).trim()).toBe('feature');
+  });
+
+  test('post-rebase leaves the base branch unchanged', () => {
+    const { workDir } = createFixture({ originVersion: '1.0.0' });
+    markRebaseOnto(workDir, git(workDir, ['rev-parse', 'main']).trim());
+    const result = runCli(workDir, ['--post-rebase']);
+
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('branch versions are compared against');
+    expect(readVersion(workDir)).toBe('1.0.0');
     expect(git(workDir, ['log', '-1', '--format=%s']).trim()).toBe('init');
+  });
+
+  test('post-rebase skips a rebase that did not land on the base branch', () => {
+    const { workDir } = createFixture({ originVersion: '1.0.0' });
+    git(workDir, ['checkout', '-b', 'feature']);
+    fs.writeFileSync(path.join(workDir, 'feature.txt'), 'feature');
+    git(workDir, ['add', 'feature.txt']);
+    git(workDir, ['commit', '-m', 'feature']);
+    markRebaseOnto(workDir, git(workDir, ['rev-parse', 'HEAD']).trim());
+    const result = runCli(workDir, ['--post-rebase']);
+
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('targeted a branch other than main');
+    expect(readVersion(workDir)).toBe('1.0.0');
+    expect(git(workDir, ['rev-list', '--count', 'HEAD']).trim()).toBe('2');
+  });
+
+  test('post-rebase skips a branch whose commits are already on the base branch', () => {
+    const { workDir } = createFixture({ originVersion: '1.0.0' });
+    const mainSha = git(workDir, ['rev-parse', 'main']).trim();
+    git(workDir, ['checkout', '-b', 'feature']);
+    markRebaseOnto(workDir, mainSha);
+    const result = runCli(workDir, ['--post-rebase']);
+
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('already on main');
+    expect(readVersion(workDir)).toBe('1.0.0');
+  });
+
+  test('--no-bump-on-rebase leaves the version unchanged after a qualifying rebase', () => {
+    const { workDir } = createFixture({ originVersion: '1.0.0' });
+    const mainSha = git(workDir, ['rev-parse', 'main']).trim();
+    git(workDir, ['checkout', '-b', 'feature']);
+    fs.writeFileSync(path.join(workDir, 'feature.txt'), 'feature');
+    git(workDir, ['add', 'feature.txt']);
+    git(workDir, ['commit', '-m', 'feature']);
+    markRebaseOnto(workDir, mainSha);
+    const result = runCli(workDir, ['--post-rebase', '--no-bump-on-rebase']);
+
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('--no-bump-on-rebase');
+    expect(readVersion(workDir)).toBe('1.0.0');
+    expect(git(workDir, ['log', '-1', '--format=%s']).trim()).toBe('feature');
+  });
+
+  test('--no-bump-on-rebase does not affect the pre-commit bump', () => {
+    const { workDir } = createFixture({ originVersion: '1.0.0' });
+    const result = runCli(workDir, ['--no-bump-on-rebase']);
+
+    expect(result.status).toBe(0);
+    expect(readVersion(workDir)).toBe('1.0.1');
+  });
+
+  test('--commit-on-rebase adds a version commit instead of amending', () => {
+    const { workDir } = createFixture({ originVersion: '1.0.0' });
+    const mainSha = git(workDir, ['rev-parse', 'main']).trim();
+    git(workDir, ['checkout', '-b', 'feature']);
+    fs.writeFileSync(path.join(workDir, 'feature.txt'), 'feature');
+    git(workDir, ['add', 'feature.txt']);
+    git(workDir, ['commit', '-m', 'feature']);
+    markRebaseOnto(workDir, mainSha);
+    const result = runCli(workDir, ['--post-rebase', '--commit-on-rebase']);
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('new commit');
+    expect(git(workDir, ['log', '-1', '--format=%B']).trim()).toBe('1.0.1\n\nChangelog: exclude');
+    expect(git(workDir, ['log', '-1', '--skip=1', '--format=%s']).trim()).toBe('feature');
+    expect(JSON.parse(git(workDir, ['show', 'HEAD:package.json'])).version).toBe('1.0.1');
+    expect(JSON.parse(git(workDir, ['show', 'HEAD^:package.json'])).version).toBe('1.0.0');
+    expect(readVersion(workDir)).toBe('1.0.1');
+  });
+
+  test('rejects --commit-on-rebase without --post-rebase', () => {
+    const { workDir } = createFixture({ originVersion: '1.0.0' });
+    const result = runCli(workDir, ['--commit-on-rebase']);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('--commit-on-rebase must be used with --post-rebase');
+    expect(readVersion(workDir)).toBe('1.0.0');
+  });
+
+  test('rejects combining --no-bump-on-rebase and --commit-on-rebase', () => {
+    const { workDir } = createFixture({ originVersion: '1.0.0' });
+    const result = runCli(workDir, ['--post-rebase', '--no-bump-on-rebase', '--commit-on-rebase']);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Cannot use --no-bump-on-rebase and --commit-on-rebase together');
+    expect(readVersion(workDir)).toBe('1.0.0');
   });
 
   test('a real rebase automatically bumps the last commit through post-rewrite', () => {
@@ -308,6 +418,51 @@ describe('bumpVersionPrecommit CLI', () => {
     expect(JSON.parse(git(workDir, ['show', 'HEAD:package.json'])).version).toBe('1.0.2');
     expect(git(workDir, ['log', '-1', '--format=%s']).trim()).toBe('feature');
     expect(git(workDir, ['status', '--porcelain']).trim()).toBe('');
+  });
+
+  test('a rebase onto another branch does not bump the version', () => {
+    const { workDir } = createFixture({ originVersion: '1.0.0' });
+    git(workDir, ['checkout', '-b', 'other']);
+    fs.writeFileSync(path.join(workDir, 'other.txt'), 'other');
+    git(workDir, ['add', 'other.txt']);
+    git(workDir, ['commit', '-m', 'other']);
+    git(workDir, ['checkout', '-b', 'feature']);
+    fs.writeFileSync(path.join(workDir, 'feature.txt'), 'feature');
+    git(workDir, ['add', 'feature.txt']);
+    git(workDir, ['commit', '-m', 'feature']);
+    const hooks = path.join(workDir, '.git', 'hooks');
+    fs.mkdirSync(hooks, { recursive: true });
+    fs.writeFileSync(path.join(hooks, 'post-rewrite'),
+      `#!/bin/sh\nif [ "$1" = rebase ]; then\n  "${tsxBin}" "${cliPath}" --post-rebase\nfi\n`, { mode: 0o755 });
+    git(workDir, ['rebase', 'other']);
+
+    expect(JSON.parse(git(workDir, ['show', 'HEAD:package.json'])).version).toBe('1.0.0');
+    expect(git(workDir, ['log', '-1', '--format=%s']).trim()).toBe('feature');
+    expect(git(workDir, ['rev-list', '--count', 'HEAD']).trim()).toBe('3');
+  });
+
+  test('a real rebase can record the bump as a new commit', () => {
+    const { workDir } = createFixture({ originVersion: '1.0.0' });
+    git(workDir, ['checkout', '-b', 'feature']);
+    fs.writeFileSync(path.join(workDir, 'feature.txt'), 'feature');
+    git(workDir, ['add', 'feature.txt']);
+    git(workDir, ['commit', '-m', 'feature']);
+    git(workDir, ['checkout', 'main']);
+    writePkg(workDir, '1.0.1');
+    git(workDir, ['add', 'package.json']);
+    git(workDir, ['commit', '-m', 'base update']);
+    git(workDir, ['push', 'origin', 'main']);
+    git(workDir, ['checkout', 'feature']);
+    const hooks = path.join(workDir, '.git', 'hooks');
+    fs.mkdirSync(hooks, { recursive: true });
+    fs.writeFileSync(path.join(hooks, 'post-rewrite'),
+      `#!/bin/sh\nif [ "$1" = rebase ]; then\n  "${tsxBin}" "${cliPath}" --post-rebase --commit-on-rebase\nfi\n`, { mode: 0o755 });
+    git(workDir, ['rebase', 'main']);
+
+    expect(git(workDir, ['log', '-1', '--format=%B']).trim()).toBe('1.0.2\n\nChangelog: exclude');
+    expect(git(workDir, ['log', '-1', '--skip=1', '--format=%s']).trim()).toBe('feature');
+    expect(JSON.parse(git(workDir, ['show', 'HEAD:package.json'])).version).toBe('1.0.2');
+    expect(JSON.parse(git(workDir, ['show', 'HEAD^:package.json'])).version).toBe('1.0.1');
   });
 
   test('init --yes writes Husky hooks for main', () => {
