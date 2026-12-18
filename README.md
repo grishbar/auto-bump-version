@@ -97,12 +97,38 @@ npx auto-bump-version --check-only --require-increase
 
 The CLI uses `CI_MERGE_REQUEST_TARGET_BRANCH_NAME` by default on GitLab. The strict check fails if it cannot fetch the current target branch.
 
+### Bump after a confirmed GitLab rebase
+
+Use a manual job in the detached merge request pipeline. After GitLab completes the rebase, play the job for the new head with two job variables. Set `REBASE_BEFORE_SHA` to the previous source commit and `REBASE_HEAD_SHA` to the rebased commit. The caller must observe the rebase action and confirm its success. GitLab also creates MR pipelines for ordinary pushes.
+
+```yaml
+bump-after-rebase:
+  stage: test
+  needs: []
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_EVENT_TYPE == "detached" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "develop" && $CI_MERGE_REQUEST_SOURCE_PROJECT_ID == $CI_PROJECT_ID && $CI_MERGE_REQUEST_PROJECT_ID == $CI_PROJECT_ID'
+      when: manual
+      allow_failure: true
+  variables:
+    GIT_DEPTH: '0'
+  script:
+    - npm ci --ignore-scripts
+    - git config user.name "Version Bot"
+    - git config user.email "version-bot@example.com"
+    - npx auto-bump-version --ci-rebase --base-branch develop --skip-branch-prefix release/
+```
+
+The job needs Git 2.38 or newer for `git merge-tree --write-tree`, access to both commits, and push access to the source branch. The CLI checks the open MR with `CI_JOB_TOKEN`, verifies the target tip and the rebased tree, and skips versions already ahead. Otherwise it commits the target version plus one in the last numeric segment, preserving the source suffix. The push uses a lease tied to the verified source SHA.
+
+If you [enable pushes with a GitLab job token](https://docs.gitlab.com/ci/jobs/ci_job_token/#allow-git-push-requests-to-your-project-repository), have the caller start a new MR pipeline after the version commit lands. GitLab skips automatic pipelines for job-token pushes.
+
 ## Flags
 
 | Flag | Meaning |
 | --- | --- |
 | `--check-only` | Verify `current >= origin`; no writes. |
 | `--require-increase` | Use with `--check-only` to require `current > origin` and a successful fetch. |
+| `--ci-rebase` | Verify a completed same-project GitLab MR rebase and push a separate version commit to the source branch if needed. |
 | `--post-rebase` | After a rebase onto the base branch, if this branch is not that base, is not skipped, and has a commit the base does not, bump to origin patch+1 when equal or behind and `git commit --amend --no-edit --no-verify`. |
 | `--commit-on-rebase` | With `--post-rebase`, record that bump as a new commit. |
 | `--no-bump-on-rebase` | With `--post-rebase`, leave the version unchanged. |
@@ -112,7 +138,7 @@ The CLI uses `CI_MERGE_REQUEST_TARGET_BRANCH_NAME` by default on GitLab. The str
 | `--skip-branch-prefix <prefix>` | Skip the automatic bump when the current branch starts with `<prefix>`. Repeat the flag for several prefixes. Also `--skip-branch-prefix=<prefix>`. A trailing `*` is optional (`release` and `release*` match the same branches). `--commit` and `--amend` still run. |
 | `init` | Write Husky hooks and a GitHub Actions workflow. Asks for the default branch unless `--yes` / `--base-branch` is set. |
 
-Use at most one of `--check-only`, `--post-rebase`, `--commit`, and `--amend`. `--commit-on-rebase` only applies together with `--post-rebase`. `--no-bump-on-rebase` turns the post-rebase bump off.
+Use at most one of `--check-only`, `--post-rebase`, `--ci-rebase`, `--commit`, and `--amend`. `--commit-on-rebase` only applies together with `--post-rebase`. `--no-bump-on-rebase` turns the post-rebase bump off.
 
 Run `--commit` or `--amend` after merging to the release branch. Both skip a repeat bump when HEAD already records the version for that mode. With `CI` and `CI_COMMIT_BRANCH` (or `CI_COMMIT_REF_NAME`) set, the CLI pushes to `origin`. The branch variable supplies the target for a detached checkout. Configure Git author details and push credentials in the job. `--amend` requires permission to force-push and uses a lease tied to the original HEAD.
 
@@ -123,7 +149,7 @@ Run `--commit` or `--amend` after merging to the release branch. Both skip a rep
 | `BUMP_VERSION_PROJECT_ROOT` | Directory that contains the host `package.json` (takes precedence). |
 | `VERSION_CHECK_ROOT` | Same as `BUMP_VERSION_PROJECT_ROOT`. |
 | `VERSION_CHECK_BASE_BRANCH` | Fallback base branch in `--check-only` when CLI and CI target are unset. |
-| `CI_MERGE_REQUEST_TARGET_BRANCH_NAME` | GitLab MR target; used in `--check-only` after CLI `--base-branch`. |
+| `CI_MERGE_REQUEST_TARGET_BRANCH_NAME` | GitLab MR target for `--check-only` and `--ci-rebase`. In `--ci-rebase`, an explicit `--base-branch` must match this target. |
 | `GITHUB_BASE_REF` | GitHub pull request base branch; used in `--check-only` after the GitLab variable. |
 
 Without those, the CLI walks up from `process.cwd()` to the nearest `package.json`, so it works when installed under `node_modules`.

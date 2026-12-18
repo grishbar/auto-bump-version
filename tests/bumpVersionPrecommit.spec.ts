@@ -16,6 +16,7 @@ describe('parseBumpVersionCliArgs', () => {
     expect(parseBumpVersionCliArgs([])).toEqual({
       checkOnly: false,
       postRebase: false,
+      ciRebase: false,
       commit: false,
       amend: false,
       noBumpOnRebase: false,
@@ -29,6 +30,7 @@ describe('parseBumpVersionCliArgs', () => {
     expect(parseBumpVersionCliArgs(['--base-branch', 'master'])).toEqual({
       checkOnly: false,
       postRebase: false,
+      ciRebase: false,
       commit: false,
       amend: false,
       noBumpOnRebase: false,
@@ -39,6 +41,7 @@ describe('parseBumpVersionCliArgs', () => {
     expect(parseBumpVersionCliArgs(['--base-branch=release/1.0'])).toEqual({
       checkOnly: false,
       postRebase: false,
+      ciRebase: false,
       commit: false,
       amend: false,
       noBumpOnRebase: false,
@@ -58,6 +61,7 @@ describe('parseBumpVersionCliArgs', () => {
     expect(parseBumpVersionCliArgs(['--post-rebase', '--base-branch', 'main'])).toEqual({
       checkOnly: false,
       postRebase: true,
+      ciRebase: false,
       commit: false,
       amend: false,
       noBumpOnRebase: false,
@@ -71,6 +75,7 @@ describe('parseBumpVersionCliArgs', () => {
     expect(parseBumpVersionCliArgs(['--check-only'])).toEqual({
       checkOnly: true,
       postRebase: false,
+      ciRebase: false,
       commit: false,
       amend: false,
       noBumpOnRebase: false,
@@ -84,6 +89,7 @@ describe('parseBumpVersionCliArgs', () => {
     expect(parseBumpVersionCliArgs(['--check-only', '--post-rebase'])).toEqual({
       checkOnly: true,
       postRebase: true,
+      ciRebase: false,
       commit: false,
       amend: false,
       noBumpOnRebase: false,
@@ -102,6 +108,7 @@ describe('parseBumpVersionCliArgs', () => {
     ])).toEqual({
       checkOnly: false,
       postRebase: false,
+      ciRebase: false,
       commit: false,
       amend: false,
       noBumpOnRebase: false,
@@ -118,10 +125,18 @@ describe('parseBumpVersionCliArgs', () => {
     expect(parseBumpVersionCliArgs(['--skip-branch-prefix', '  ']).skipBranchPrefixes).toEqual([]);
   });
 
+  test('parses --ci-rebase independently from the local hook', () => {
+    expect(parseBumpVersionCliArgs(['--ci-rebase'])).toMatchObject({
+      ciRebase: true,
+      postRebase: false,
+    });
+  });
+
   test('parses rebase bump flags', () => {
     expect(parseBumpVersionCliArgs(['--post-rebase', '--no-bump-on-rebase'])).toEqual({
       checkOnly: false,
       postRebase: true,
+      ciRebase: false,
       commit: false,
       amend: false,
       noBumpOnRebase: true,
@@ -140,6 +155,7 @@ describe('parseBumpVersionCliArgs', () => {
     expect(parseBumpVersionCliArgs(['--verbose', 'extra', '--check-only'])).toEqual({
       checkOnly: true,
       postRebase: false,
+      ciRebase: false,
       commit: false,
       amend: false,
       noBumpOnRebase: false,

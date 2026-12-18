@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach } from 'vitest';
 
 const cliPath = fileURLToPath(new URL('../src/bumpVersionPrecommitCli.ts', import.meta.url));
@@ -88,6 +88,69 @@ function runCli(
 }
 
 describe('bumpVersionPrecommit CLI', () => {
+  test('--ci-rebase rejects an ordinary push before fetching or writing', () => {
+    const { workDir } = createFixture({ originVersion: '1.2.3' });
+    const result = runCli(workDir, ['--ci-rebase'], { CI_PIPELINE_SOURCE: 'push' });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('GitLab MR job');
+    expect(git(workDir, ['status', '--porcelain'])).toBe('');
+  });
+
+  test('--ci-rebase verifies both heads and pushes only the version to the MR branch', () => {
+    const { root, workDir } = createFixture({ originVersion: '1.2.3.4', branch: 'develop' });
+    const remote = path.join(root, 'origin.git');
+    git(workDir, ['checkout', '-b', 'feature']);
+    fs.writeFileSync(path.join(workDir, 'feature.txt'), 'feature');
+    git(workDir, ['add', 'feature.txt']);
+    git(workDir, ['commit', '-m', 'Feature']);
+    const before = git(workDir, ['rev-parse', 'HEAD']).trim();
+    git(workDir, ['push', 'origin', 'feature']);
+    git(workDir, ['checkout', 'develop']);
+    fs.writeFileSync(path.join(workDir, 'base.txt'), 'base');
+    git(workDir, ['add', 'base.txt']);
+    git(workDir, ['commit', '-m', 'Advance develop']);
+    git(workDir, ['push', 'origin', 'develop']);
+    const base = git(workDir, ['rev-parse', 'HEAD']).trim();
+    git(workDir, ['rebase', 'develop', 'feature']);
+    git(workDir, ['push', '--force-with-lease', 'origin', 'feature']);
+    git(workDir, ['checkout', '--detach']);
+    const head = git(workDir, ['rev-parse', 'HEAD']).trim();
+
+    const mock = path.join(root, 'gitlab.mjs');
+    fs.writeFileSync(mock, `
+      globalThis.fetch = async (url, options) => {
+        if (url !== 'https://gitlab.example/api/v4/projects/1/merge_requests/2?include_rebase_in_progress=true'
+            || options.headers['JOB-TOKEN'] !== 'test') throw new Error('Unexpected request');
+        return Response.json({
+          state: 'opened', source_project_id: 1, source_branch: 'feature', target_branch: 'develop',
+          rebase_in_progress: false, merge_error: null, sha: '${head}',
+          diff_refs: { base_sha: '${base}', start_sha: '${base}' },
+        });
+      };`);
+    const env = {
+      NODE_OPTIONS: `--import=${pathToFileURL(mock).href}`,
+      CI_API_V4_URL: 'https://gitlab.example/api/v4', CI_JOB_TOKEN: 'test', CI_JOB_MANUAL: 'true',
+      CI_PIPELINE_SOURCE: 'merge_request_event', CI_MERGE_REQUEST_EVENT_TYPE: 'detached',
+      CI_PROJECT_ID: '1', CI_MERGE_REQUEST_PROJECT_ID: '1', CI_MERGE_REQUEST_SOURCE_PROJECT_ID: '1',
+      CI_MERGE_REQUEST_IID: '2', CI_MERGE_REQUEST_SOURCE_BRANCH_NAME: 'feature',
+      CI_MERGE_REQUEST_TARGET_BRANCH_NAME: 'develop', CI_MERGE_REQUEST_DIFF_BASE_SHA: base,
+      CI_COMMIT_SHA: head, REBASE_BEFORE_SHA: before, REBASE_HEAD_SHA: head,
+    };
+    const args = ['--ci-rebase', '--base-branch', 'develop'];
+    expect(runCli(workDir, args, { ...env, REBASE_HEAD_SHA: before }).status).toBe(1);
+    expect(runCli(workDir, args, { ...env, CI_MERGE_REQUEST_SOURCE_PROJECT_ID: '3' }).status).toBe(1);
+    expect(runCli(workDir, [...args, '--skip-branch-prefix', 'feat'], env).status).toBe(0);
+    expect(git(workDir, ['rev-parse', 'HEAD']).trim()).toBe(head);
+
+    const result = runCli(workDir, args, env);
+    expect(result.status, result.stderr).toBe(0);
+    expect(git(remote, ['rev-parse', 'develop']).trim()).toBe(base);
+    expect(git(remote, ['rev-parse', 'feature^']).trim()).toBe(head);
+    expect(git(remote, ['diff', '--name-only', head, 'feature']).trim()).toBe('package.json');
+    expect(JSON.parse(git(remote, ['show', 'feature:package.json'])).version).toBe('1.2.3.5');
+    expect(git(remote, ['log', '-1', '--format=%B', 'feature']).trim()).toBe('1.2.3.5\n\nChangelog: exclude');
+  });
+
   test('--commit adds a version commit with a changelog trailer and skips it on rerun', () => {
     const { workDir } = createFixture({ originVersion: '1.2.3.4' });
     fs.writeFileSync(path.join(workDir, 'staged.txt'), 'staged');

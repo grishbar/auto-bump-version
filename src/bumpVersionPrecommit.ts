@@ -7,6 +7,8 @@ export const DEFAULT_BASE_BRANCH = 'main';
 export type BumpVersionCliFlags = {
   checkOnly: boolean;
   postRebase: boolean;
+  /** Confirm a completed GitLab MR rebase and push a separate version commit. */
+  ciRebase: boolean;
   /** `--commit`: bump patch +1 and create a new commit (CI on the base branch after merge). */
   commit: boolean;
   /**
@@ -100,7 +102,7 @@ export function matchingSkipBranchPrefix(
 
 /**
  * Parse argv after node/script (`process.argv.slice(2)`).
- * Supports `--check-only`, `--post-rebase`, `--commit`, `--amend`,
+ * Supports `--check-only`, `--post-rebase`, `--ci-rebase`, `--commit`, `--amend`,
  * `--no-bump-on-rebase`, `--commit-on-rebase`,
  * `--base-branch <name>` and `--base-branch=<name>`,
  * `--skip-branch-prefix <prefix>` and `--skip-branch-prefix=<prefix>` (repeatable).
@@ -108,6 +110,7 @@ export function matchingSkipBranchPrefix(
 export function parseBumpVersionCliArgs(argv: string[]): BumpVersionCliFlags {
   const checkOnly = argv.includes('--check-only');
   const postRebase = argv.includes('--post-rebase');
+  const ciRebase = argv.includes('--ci-rebase');
   const commit = argv.includes('--commit');
   const amend = argv.includes('--amend');
   const noBumpOnRebase = argv.includes('--no-bump-on-rebase');
@@ -138,6 +141,7 @@ export function parseBumpVersionCliArgs(argv: string[]): BumpVersionCliFlags {
   return {
     checkOnly,
     postRebase,
+    ciRebase,
     commit,
     amend,
     baseBranch: trimmed || undefined,

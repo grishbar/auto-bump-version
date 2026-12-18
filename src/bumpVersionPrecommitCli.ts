@@ -48,6 +48,7 @@ import {
   resolveBaseBranch,
 } from './bumpVersionPrecommit.js';
 import { runInit } from './bumpVersionInit.js';
+import { confirmGitLabRebase } from './gitlabRebase.js';
 import {
   msgAlreadyAhead,
   msgAmended,
@@ -77,6 +78,7 @@ const REQUIRE_INCREASE = argv.includes('--require-increase');
 const {
   checkOnly: CHECK_ONLY,
   postRebase: POST_REBASE,
+  ciRebase: CI_REBASE,
   commit: COMMIT,
   amend: AMEND,
   baseBranch: CLI_BASE_BRANCH,
@@ -119,7 +121,7 @@ function packageJsonPathInGitRepo(projectRoot: string): string {
 function resolveCliBaseBranch(): string {
   return resolveBaseBranch({
     cliBranch: CLI_BASE_BRANCH,
-    checkOnly: CHECK_ONLY,
+    checkOnly: CHECK_ONLY || CI_REBASE,
     ciTargetBranch: process.env.CI_MERGE_REQUEST_TARGET_BRANCH_NAME,
     githubBaseBranch: process.env.GITHUB_BASE_REF,
     envBaseBranch: process.env.VERSION_CHECK_BASE_BRANCH,
@@ -349,7 +351,7 @@ function runReleaseBump(rootDir: string, packagePath: string, pkgGitPath: string
   }
 }
 
-function main(): void {
+async function main(): Promise<void> {
   if (argv[0] === 'init') {
     const rootDir = (() => {
       try {
@@ -371,8 +373,8 @@ function main(): void {
     process.exit(1);
   }
 
-  if ([CHECK_ONLY, POST_REBASE, COMMIT, AMEND].filter(Boolean).length > 1) {
-    console.error('Use only one of --check-only, --post-rebase, --commit and --amend.');
+  if ([CHECK_ONLY, POST_REBASE, CI_REBASE, COMMIT, AMEND].filter(Boolean).length > 1) {
+    console.error('Use only one of --check-only, --post-rebase, --ci-rebase, --commit and --amend.');
     process.exit(1);
   }
 
@@ -391,7 +393,8 @@ function main(): void {
     process.exit(1);
   }
 
-  if (POST_REBASE && NO_BUMP_ON_REBASE) {
+  const afterRebase = POST_REBASE || CI_REBASE;
+  if (afterRebase && NO_BUMP_ON_REBASE) {
     console.log(msgSkipBumpOnRebase());
     process.exit(0);
   }
@@ -410,7 +413,7 @@ function main(): void {
     return;
   }
 
-  if (SKIP_BRANCH_PREFIXES.length > 0) {
+  if (!CI_REBASE && SKIP_BRANCH_PREFIXES.length > 0) {
     const branch = currentBranchName(rootDir);
     const matchedPrefix = branch ? matchingSkipBranchPrefix(branch, SKIP_BRANCH_PREFIXES) : undefined;
     if (branch && matchedPrefix) {
@@ -442,23 +445,24 @@ function main(): void {
     }
   }
 
-  const fetched = tryFetchOriginBranch(baseBranch, rootDir);
-  if (REQUIRE_INCREASE && !fetched) {
+  const rebase = CI_REBASE ? await confirmGitLabRebase(rootDir, baseBranch, SKIP_BRANCH_PREFIXES) : undefined;
+  if (CI_REBASE && !rebase) return;
+  if (!rebase && !tryFetchOriginBranch(baseBranch, rootDir) && REQUIRE_INCREASE) {
     console.error(`Could not fetch origin/${baseBranch} for the strict version check.`);
     process.exit(1);
   }
 
   const source = CHECK_ONLY ? fs.readFileSync(packagePath, 'utf-8') :
-    execFileSync('git', ['show', `${POST_REBASE ? 'HEAD' : ''}:${pkgGitPath}`], { cwd: rootDir, encoding: 'utf-8' });
+    execFileSync('git', ['show', `${afterRebase ? 'HEAD' : ''}:${pkgGitPath}`], { cwd: rootDir, encoding: 'utf-8' });
   const pkg = JSON.parse(source) as PackageJson;
   const currentVersion = pkg.version;
-  if (!currentVersion && !REQUIRE_INCREASE) process.exit(0);
+  if (!currentVersion && !REQUIRE_INCREASE && !CI_REBASE) process.exit(0);
   if (typeof currentVersion !== 'string' || !currentVersion) {
     console.error('package.json must contain a version.');
     process.exit(1);
   }
 
-  const baseRef = REQUIRE_INCREASE ? 'FETCH_HEAD' : `origin/${baseBranch}`;
+  const baseRef = rebase?.base ?? (REQUIRE_INCREASE ? 'FETCH_HEAD' : `origin/${baseBranch}`);
   const originVersion = getOriginBranchPackageVersion(baseRef, rootDir, pkgGitPath);
   if (originVersion == null) {
     console.error(msgMissingOriginVersion(baseBranch));
@@ -473,7 +477,7 @@ function main(): void {
 
   const { cmp, next: newVersion } = decision;
 
-  if (cmp < 0 && !POST_REBASE) {
+  if (cmp < 0 && !afterRebase) {
     console.error(msgBehindOrigin(currentVersion, originVersion, baseBranch));
     process.exit(1);
   }
@@ -493,7 +497,7 @@ function main(): void {
     process.exit(0);
   }
 
-  const rebaseMessage = POST_REBASE && COMMIT_ON_REBASE ? bumpCommitSubject(newVersion) : undefined;
+  const rebaseMessage = CI_REBASE || COMMIT_ON_REBASE ? bumpCommitSubject(newVersion) : undefined;
   applyVersion(
     rootDir,
     packagePath,
@@ -501,15 +505,27 @@ function main(): void {
     pkg,
     currentVersion,
     newVersion,
-    POST_REBASE
-      ? (COMMIT_ON_REBASE ? ['--cleanup=verbatim', '-F', '-'] : ['--amend', '--no-edit'])
+    afterRebase
+      ? (rebaseMessage ? ['--cleanup=verbatim', '-F', '-'] : ['--amend', '--no-edit'])
       : undefined,
     rebaseMessage,
   );
+  if (rebase) {
+    // The new commit must be a direct child of the exact MR head that was verified.
+    if (refCommit(rootDir, 'HEAD^') !== rebase.head) throw new Error('The checkout changed during the bump.');
+    execFileSync('git', [
+      'push', `--force-with-lease=${rebase.ref}:${rebase.head}`, 'origin', `HEAD:${rebase.ref}`,
+    ], { cwd: rootDir, stdio: 'inherit' });
+    console.log(`Pushed package.json ${currentVersion} → ${newVersion} to ${rebase.ref}.`);
+    return;
+  }
   if (POST_REBASE) console.log(COMMIT_ON_REBASE ? msgRebaseCommitted() : msgAmended());
   console.log(msgBumped(currentVersion, newVersion, baseBranch, cmp < 0));
 
   process.exit(0);
 }
 
-main();
+main().catch((err) => {
+  console.error(err instanceof Error ? err.message : err);
+  process.exitCode = 1;
+});
